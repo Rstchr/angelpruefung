@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Ma&amp;Ro · Тренировки</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#888);--link:var(--tg-theme-link-color,#2a7ae2);--btn:var(--tg-theme-button-color,#2a7ae2);--btx:var(--tg-theme-button-text-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#f2f2f5)}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);padding:12px 14px 96px}
+h1{font-size:22px;margin:4px 0 10px}
+p{margin:6px 0}
+label{display:block;margin:10px 0 4px;font-size:14px;color:var(--hint)}
+.card{background:var(--sec);border-radius:14px;padding:14px;margin:10px 0}
+.hint{color:var(--hint);font-size:14px}
+button{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--btn);color:var(--btx);cursor:pointer}
+button.sec{background:var(--bg);color:var(--tx);border:1px solid rgba(128,128,128,.25)}
+button.wide{display:block;width:100%;margin-top:8px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--sec);border-top:1px solid rgba(128,128,128,.2);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+.tabs button{flex:1;background:none;color:var(--hint);padding:10px 4px;font-size:14px;border:0}
+.tabs button.on{color:var(--link);font-weight:600}
+.week{display:flex;gap:4px;margin:8px 0 4px}
+.week div{flex:1;text-align:center;border-radius:10px;padding:6px 0;background:var(--sec);font-size:13px;line-height:1.5}
+.week div.today{outline:2px solid var(--link)}
+.week div.miss{opacity:.55}
+.big{font-size:42px;font-weight:700;text-align:center;line-height:1.2}
+.stepper{display:flex;align-items:center;justify-content:center;gap:18px;margin:8px 0}
+.stepper button{width:56px;height:56px;font-size:26px;padding:0}
+.stepper .big{min-width:70px}
+input,select{font:inherit;padding:10px;border-radius:10px;border:1px solid rgba(128,128,128,.3);background:var(--bg);color:var(--tx);width:100%}
+.days{display:flex;gap:4px}
+.days button{flex:1;padding:10px 0;background:var(--bg);color:var(--tx);border:1px solid rgba(128,128,128,.25)}
+.days button.on{background:var(--btn);color:var(--btx);border-color:transparent}
+.sets span{display:inline-block;min-width:38px;text-align:center;padding:4px 6px;margin:2px;border-radius:8px;background:var(--bg)}
+.sets span.done{background:var(--btn);color:var(--btx)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+td{padding:5px 2px;border-bottom:1px solid rgba(128,128,128,.15);vertical-align:top}
+textarea{width:100%;height:260px;font:12px/1.4 monospace;border-radius:10px;padding:8px;background:var(--sec);color:var(--tx);border:0}
+.ok{color:#2e9e44}.warn{color:#d9822b}
+ul.plan{margin:8px 0;padding-left:18px}ul.plan li{margin:4px 0}
+.ex{border-top:1px solid rgba(128,128,128,.15);padding-top:10px;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;display:none;z-index:9;max-width:90%;text-align:center}
+code{background:var(--bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<div id="app">Загрузка…</div>
+<div class="tabs" id="tabs" style="display:none">
+  <button data-t="today">Сегодня</button>
+  <button data-t="progress">Прогресс</button>
+  <button data-t="settings">Настройки</button>
+</div>
+<div id="toast"></div>
+<script>
+'use strict';
+const tg = window.Telegram ? window.Telegram.WebApp : null;
+const inTG = !!(tg && tg.initData);
+const ver = v => inTG && tg.isVersionAtLeast && tg.isVersionAtLeast(v);
+if (inTG) { tg.ready(); tg.expand(); }
+const CS = ver('6.9') ? tg.CloudStorage : null;
+const HUB = '../hub/';
+const BOT = 'rstchr_humidity_bot';
+const DOW = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const MON = ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
+
+// Лестницы упражнений: от лёгкого варианта к тяжёлому. w = вариант с рюкзаком (вес в кг).
+const LADDERS = {
+  pull: {name: 'Тяга (спина, бицепс)', steps: [
+    {n: 'Австралийские подтягивания под столом', h: 'Ляг под крепкий стол, возьмись за край, тело прямое. Тяни грудь к краю стола.'},
+    {n: 'Негативные подтягивания', h: 'Запрыгни в верхнюю точку и медленно опускайся 4–5 секунд.'},
+    {n: 'Подтягивания', h: 'Хват чуть шире плеч, подбородок выше перекладины, вниз до прямых рук, без раскачки.'},
+    {n: 'Подтягивания с рюкзаком', h: 'Как обычные, рюкзак на спине, лямки затянуты.', w: true}]},
+  push: {name: 'Отжимания (грудь, трицепс)', steps: [
+    {n: 'Отжимания от стола', h: 'Руки на край стола, тело прямое, опускай грудь к краю.'},
+    {n: 'Отжимания с колен', h: 'Колени на полу, корпус прямой от колен до головы.'},
+    {n: 'Отжимания', h: 'Локти под 45° к телу, грудь почти касается пола, корпус не провисает.'},
+    {n: 'Отжимания ноги на стуле', h: 'Ноги на стуле, руки на полу. Сильнее нагружает верх груди и плечи.'},
+    {n: 'Отжимания ноги на стуле с рюкзаком', h: 'Как предыдущий вариант, рюкзак на спине.', w: true}]},
+  shoulders: {name: 'Плечи', steps: [
+    {n: 'Пайк-отжимания', h: 'Таз вверх, тело буквой Λ. Сгибай руки и опускай голову к полу между ладонями.'},
+    {n: 'Пайк-отжимания ноги на стуле', h: 'Ноги на стуле, тело ближе к вертикали — плечам тяжелее.'},
+    {n: 'Негативные отжимания в стойке у стены', h: 'Стойка на руках ногами к стене, медленно опускайся 3–4 секунды.'}]},
+  legs: {name: 'Ноги (бёдра, ягодицы)', steps: [
+    {n: 'Приседания', h: 'Стопы на ширине плеч, садись до параллели бёдер с полом, спина прямая.'},
+    {n: 'Выпады назад', h: 'Шаг назад, заднее колено почти касается пола. Повторы — на каждую ногу.'},
+    {n: 'Болгарские выпады', h: 'Задняя нога носком на стуле, опускайся вертикально вниз. Повторы — на каждую ногу.'},
+    {n: 'Болгарские выпады с рюкзаком', h: 'Как обычные, рюкзак на спине или в руках. Повторы — на каждую ногу.', w: true}]},
+  glutes: {name: 'Ягодицы', steps: [
+    {n: 'Ягодичный мост', h: 'Лёжа на спине, стопы у таза. Поднимай таз и сжимай ягодицы на 1 секунду вверху.'},
+    {n: 'Hip thrust с опорой на диван', h: 'Лопатки на краю дивана, стопы на полу. Поднимай таз до прямой линии от колен до плеч.'},
+    {n: 'Hip thrust на одной ноге', h: 'Как предыдущий, вторая нога согнута в воздухе. Повторы — на каждую ногу.'},
+    {n: 'Hip thrust на одной ноге с рюкзаком', h: 'Рюкзак лежит на тазу, придерживай руками. Повторы — на каждую ногу.', w: true}]},
+  hinge: {name: 'Задняя поверхность бедра', steps: [
+    {n: 'Становая на одной ноге', h: 'Стоя на одной ноге, наклоняйся вперёд с прямой спиной, вторая нога уходит назад. Повторы — на каждую ногу.'},
+    {n: 'Становая на одной ноге с рюкзаком', h: 'Рюкзак в руке со стороны свободной ноги. Повторы — на каждую ногу.', w: true}]},
+  core: {name: 'Пресс', steps: [
+    {n: '«Мёртвый жук»', h: 'Лёжа на спине, поясница прижата к полу. Поочерёдно опускай противоположные руку и ногу. Повторы — на каждую сторону.'},
+    {n: 'Подъёмы ног лёжа', h: 'Поясница прижата к полу. Прямые ноги до вертикали и медленно вниз, не касаясь пола.'},
+    {n: 'Подъёмы коленей в висе', h: 'Вис на турнике, колени к груди без раскачки.'},
+    {n: 'Подъёмы прямых ног в висе', h: 'Вис на турнике, прямые ноги до горизонтали и выше, медленно вниз.'}]},
+};
+const PROGRAMS = {
+  mass: {name: 'Масса и сила', sets: 3, lo: 6, hi: 12, rest: 120, inc: 1.5, order: ['pull','push','legs','shoulders','hinge','core']},
+  tone: {name: 'Тонус и ягодицы', sets: 3, lo: 10, hi: 15, rest: 90, inc: 1, order: ['legs','glutes','push','pull','hinge','core']},
+};
+
+let P = null, LOG = [], CUR = null, TAB = 'today', ONB = null, LASTSUM = null;
+
+// ---------- утилиты
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const dow = d => (d.getDay() + 6) % 7;
+const todayD = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const fmtDate = d => DOW[dow(d)] + ', ' + d.getDate() + ' ' + MON[d.getMonth()];
+const kgStr = x => String(Math.round(x * 10) / 10).replace('.', ',');
+const r1 = x => Math.round(x * 10) / 10;
+const mmss = s => Math.floor(s / 60) + ':' + pad(s % 60);
+const parseJ = (s, d) => { try { return s ? JSON.parse(s) : d; } catch (e) { return d; } };
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2200); }
+function haptic(kind) {
+  try { if (ver('6.1')) kind === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : tg.HapticFeedback.impactOccurred('medium'); } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? [200, 100, 200] : 40); } catch (e) {}
+}
+
+// ---------- хранилище: облако Telegram (общие для всех устройств), копия в localStorage
+function localGet(keys) { const o = {}; keys.forEach(k => { try { o[k] = localStorage.getItem('fit_' + k) || ''; } catch (e) { o[k] = ''; } }); return o; }
+function csGet(keys) {
+  return new Promise(res => {
+    if (!CS) return res(localGet(keys));
+    try { CS.getItems(keys, (err, v) => res(err || !v ? localGet(keys) : v)); } catch (e) { res(localGet(keys)); }
+  });
+}
+function csSet(k, v) {
+  try { localStorage.setItem('fit_' + k, v); } catch (e) {}
+  return new Promise(res => {
+    if (!CS) return res(true);
+    try { CS.setItem(k, v, err => { if (err) console.warn('CloudStorage', err); res(!err); }); } catch (e) { res(false); }
+  });
+}
+async function load() {
+  const a = await csGet(['p', 'cur', 'ln']);
+  P = parseJ(a.p, null); CUR = parseJ(a.cur, null);
+  const n = parseInt(a.ln) || 0;
+  if (n > 0) {
+    const keys = []; for (let i = 0; i < n; i++) keys.push('l' + i);
+    const b = await csGet(keys);
+    LOG = parseJ(keys.map(k => b[k] || '').join(''), []);
+    const raw = JSON.stringify(LOG); saveLog.prev = []; for (let i = 0; i < raw.length; i += 3000) saveLog.prev.push(raw.slice(i, i + 3000));
+  }
+  if (P) { P.ex = P.ex || {}; for (const k in LADDERS) if (!P.ex[k]) P.ex[k] = {s: 0, kg: 0}; P.weights = P.weights || []; if (P.hour == null) P.hour = 16; if (!P.start) P.start = LOG.length ? LOG[0].d : ymd(new Date()); }
+}
+const saveP = () => csSet('p', JSON.stringify(P));
+const saveCur = () => csSet('cur', CUR ? JSON.stringify(CUR) : '');
+saveLog.prev = [];
+async function saveLog() {
+  const s = JSON.stringify(LOG), parts = [];
+  for (let i = 0; i < s.length; i += 3000) parts.push(s.slice(i, i + 3000));
+  for (let i = 0; i < parts.length; i++) if (saveLog.prev[i] !== parts[i]) await csSet('l' + i, parts[i]);
+  if (saveLog.prev.length !== parts.length) await csSet('ln', String(parts.length));
+  saveLog.prev = parts;
+}
+
+// ---------- программа
+const prog = () => PROGRAMS[P.prog] || PROGRAMS.mass;
+const stepOf = (k, s) => LADDERS[k].steps[Math.max(0, Math.min(s, LADDERS[k].steps.length - 1))];
+function lastFor(k) {
+  for (let i = LOG.length - 1; i >= 0; i--) { const e = LOG[i].e.find(x => x.k === k); if (e) return Object.assign({d: LOG[i].d}, e); }
+  return null;
+}
+const variantText = (k, s, kg) => stepOf(k, s).n + (stepOf(k, s).w ? ' · ' + kgStr(kg) + ' кг' : '');
+
+function initEx(push, pull) {
+  const ex = {}; for (const k in LADDERS) ex[k] = {s: 0, kg: 0};
+  const strong = push >= 20 || pull >= 8;
+  ex.push.s = push > 35 ? 4 : push >= 21 ? 3 : push >= 8 ? 2 : push >= 1 ? 1 : 0;
+  if (ex.push.s === 4) ex.push.kg = 5;
+  ex.pull.s = pull >= 15 ? 3 : pull >= 5 ? 2 : pull >= 1 ? 1 : 0;
+  if (ex.pull.s === 3) ex.pull.kg = pull >= 20 ? 7.5 : 5;
+  ex.legs.s = strong ? 3 : push >= 5 ? 2 : push >= 1 ? 1 : 0;
+  if (ex.legs.s === 3) ex.legs.kg = 5;
+  ex.hinge.s = strong ? 1 : 0; if (strong) ex.hinge.kg = 5;
+  ex.glutes.s = strong ? 2 : 1;
+  ex.shoulders.s = push >= 35 ? 1 : 0;
+  ex.core.s = pull >= 10 ? 3 : pull >= 3 ? 2 : push >= 8 ? 1 : 0;
+  return ex;
+}
+
+// Правило прогрессии после тренировки. Меняет P.ex, возвращает пояснение.
+function applyProgress(e) {
+  const pr = prog(), L = LADDERS[e.k].steps, x = P.ex[e.k];
+  x.s = e.s; if (L[e.s].w) x.kg = e.kg;
+  if (e.r.length < pr.sets) return 'не все подходы — в следующий раз то же самое';
+  if (Math.min(...e.r) >= pr.hi) {
+    if (L[x.s].w) { x.kg = r1(x.kg + pr.inc); return '+' + kgStr(pr.inc) + ' кг: в следующий раз ' + kgStr(x.kg) + ' кг'; }
+    if (x.s < L.length - 1) { x.s++; if (L[x.s].w) x.kg = Math.max(x.kg, pr.inc * 2); return 'новый вариант: ' + variantText(e.k, x.s, x.kg); }
+    return 'самый сложный вариант: опускайся медленнее, 3 секунды вниз';
+  }
+  if (e.r[0] < pr.lo) {
+    if (L[x.s].w && x.kg > 0) { x.kg = Math.max(0, r1(x.kg - pr.inc)); return 'тяжело: −' + kgStr(pr.inc) + ' кг, в следующий раз ' + kgStr(x.kg) + ' кг'; }
+    if (x.s > 0 && Math.max(...e.r) < Math.ceil(pr.lo / 2)) { x.s--; return 'пока рано, вернёмся к варианту: ' + L[x.s].n; }
+    return 'тот же вариант, добавляй по повтору';
+  }
+  return 'тот же вес, добавляй повторы до ' + pr.hi;
+}
+
+// ---------- расписание
+const planned = d => P.days.includes(dow(d));
+const beforeStart = d => ymd(d) < (P.start || '');
+const doneOn = s => LOG.some(x => x.d === s);
+function nextPlanned(from) { for (let i = 1; i <= 7; i++) { const d = addDays(from, i); if (planned(d)) return d; } return null; }
+function missedDay() {
+  const t = todayD();
+  for (let i = 1; i <= 6; i++) { const d = addDays(t, -i); if (planned(d)) { if (beforeStart(d)) return null; const s = ymd(d); return LOG.some(x => x.d >= s) ? null : d; } }
+  return null;
+}
+function weekHTML() {
+  const t = todayD(), mon = addDays(t, -dow(t));
+  let h = '<div class="week">';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i), s = ymd(d), cls = [];
+    let ic = '·';
+    if (doneOn(s)) ic = '✅';
+    else if (planned(d)) { if (d < t) { if (!beforeStart(d)) { ic = '✗'; cls.push('miss'); } } else ic = '🏋️'; }
+    if (d.getTime() === t.getTime()) cls.push('today');
+    h += '<div class="' + cls.join(' ') + '">' + DOW[i] + '<br>' + ic + '</div>';
+  }
+  return h + '</div><div class="hint" style="text-align:center">✅ сделано · 🏋️ по плану · ✗ пропущено · отдых</div>';
+}
+function daysHint() {
+  const d = P.days.slice().sort();
+  if (d.length < 2) return '<span class="warn">Для роста мышц нужно минимум 2 тренировки в неделю.</span>';
+  const consec = d.some(i => d.includes((i + 1) % 7));
+  if (consec) return '<span class="warn">Есть тренировки два дня подряд. Каждая тренировка — на всё тело, поэтому между ними лучше день отдыха.</span>';
+  return '<span class="ok">' + d.length + ' тренировки в неделю, между ними отдых ✓</span>';
+}
+
+// ---------- навигация
+function go(t) {
+  TAB = t;
+  $('tabs').style.display = (t === 'workout' || t === 'onboard') ? 'none' : 'flex';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  ({today: renderToday, workout: renderWorkout, progress: renderProgress, settings: renderSettings, summary: renderSummary})[t]();
+  try { window.scrollTo(0, 0); } catch (e) {}
+}
+function back() {
+  if (TAB === 'onboard') return location.href = HUB;
+  if (TAB !== 'today') return go('today');
+  location.href = HUB;
+}
+
+// ---------- первый запуск
+function renderOnboard() {
+  TAB = 'onboard'; $('tabs').style.display = 'none';
+  const u = inTG && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  $('app').innerHTML = `<h1>Тренировки дома 💪</h1>
+  <p class="hint">Пара вопросов — и приложение подберёт упражнения под твой уровень. Всё можно поменять потом в настройках.</p>
+  <div class="card">
+    <label>Имя</label><input id="oName" value="${esc(u ? u.first_name || '' : '')}">
+    <label>Пол</label><select id="oSex"><option value="m">мужской</option><option value="f">женский</option></select>
+    <div class="row"><div><label>Рост, см</label><input id="oH" type="number" inputmode="numeric" placeholder="170"></div>
+    <div><label>Вес, кг</label><input id="oW" type="text" inputmode="decimal" placeholder="65"></div></div>
+    <label>Сколько раз подряд отжимаешься от пола? (0 — если ни разу)</label><input id="oPush" type="number" inputmode="numeric" placeholder="0">
+    <label>Сколько раз подряд подтягиваешься? (0 — если ни разу)</label><input id="oPull" type="number" inputmode="numeric" placeholder="0">
+    <label>Дни тренировок</label><div class="days" id="oDays"></div>
+    <button class="wide" onclick="finishOnboard()">Подобрать программу</button>
+  </div>`;
+  drawOnbDays();
+}
+function drawOnbDays() { $('oDays').innerHTML = DOW.map((d, i) => `<button class="${ONB.days.includes(i) ? 'on' : ''}" onclick="onbDay(${i})">${d}</button>`).join(''); }
+function onbDay(i) { ONB.days = ONB.days.includes(i) ? ONB.days.filter(x => x !== i) : ONB.days.concat(i); drawOnbDays(); }
+async function finishOnboard() {
+  const h = parseFloat($('oH').value), w = parseFloat(String($('oW').value).replace(',', '.'));
+  if (!(h > 100 && h < 230) || !(w > 30 && w < 250)) return toast('Укажи рост и вес');
+  if (!ONB.days.length) return toast('Выбери хотя бы один день');
+  const push = parseInt($('oPush').value) || 0, pull = parseInt($('oPull').value) || 0, sex = $('oSex').value;
+  P = {name: $('oName').value.trim() || 'Спортсмен', sex, h, w: r1(w), prog: sex === 'f' ? 'tone' : 'mass',
+       days: ONB.days.slice().sort(), hour: 16, ex: initEx(push, pull), weights: [{d: ymd(new Date()), kg: r1(w)}], tests: {push, pull}, start: ymd(new Date())};
+  await saveP();
+  go('today');
+  toast('Программа «' + prog().name + '» подобрана');
+}
+
+// ---------- сегодня
+function planHTML() {
+  const pr = prog();
+  return '<ul class="plan">' + pr.order.map(k => {
+    const x = P.ex[k];
+    return `<li><b>${esc(variantText(k, x.s, x.kg))}</b><br><span class="hint">${pr.sets} × ${pr.lo}–${pr.hi}</span></li>`;
+  }).join('') + '</ul>';
+}
+function renderToday() {
+  const t = todayD(), s = ymd(t), tm = addDays(t, 1), nxt = nextPlanned(t);
+  let h = `<h1>Привет, ${esc(P.name)}!</h1>` + weekHTML();
+  if (CUR) {
+    const n = CUR.list.filter(e => e.r.length).length;
+    h += `<div class="card"><b>Тренировка не закончена</b>
+      <div class="hint">${CUR.d === s ? 'Сегодня' : fmtDate(parseYmd(CUR.d))} · упражнений сделано: ${n} из ${CUR.list.length}</div>
+      <button class="wide" onclick="go('workout')">Продолжить</button>
+      <button class="wide sec" onclick="finishWorkout()">Завершить и сохранить</button></div>`;
+  } else if (!P.days.length) {
+    h += `<div class="card">Дни тренировок не выбраны. <button class="wide" onclick="go('settings')">Выбрать дни</button></div>`;
+  } else if (doneOn(s)) {
+    h += `<div class="card"><div class="big">✅</div><p style="text-align:center"><b>Сегодня тренировка сделана.</b><br>
+      Завтра: ${planned(tm) ? 'тренировка' : 'отдых'}.${nxt && !planned(tm) ? '<br>Следующая тренировка: ' + fmtDate(nxt) + '.' : ''}</p></div>`;
+  } else if (planned(t)) {
+    const yDone = doneOn(ymd(addDays(t, -1)));
+    h += `<div class="card"><b>Сегодня тренировка 💪</b>
+      ${yDone ? '<p class="warn">Вчера тоже была тренировка. Если мышцы ещё болят, лучше отдохнуть и сделать её завтра.</p>' : ''}
+      ${planHTML()}<button class="wide" onclick="startWorkout()">Начать тренировку</button></div>`;
+  } else {
+    const m = missedDay();
+    if (!LOG.length) {
+      h += `<div class="card"><b>Первая тренировка</b>
+        <p>По плану она ${nxt ? 'в ' + fmtDate(nxt) : 'скоро'}, но начать можно уже сегодня.</p>
+        ${planHTML()}<button class="wide" onclick="startWorkout()">Начать сегодня</button></div>`;
+    } else if (m) {
+      h += `<div class="card"><b>Пропущена тренировка (${fmtDate(m)})</b>
+        <p>Можно сделать её сегодня.${nxt ? ' Следующая по плану — ' + fmtDate(nxt) + '.' : ''}</p>
+        ${planHTML()}<button class="wide" onclick="startWorkout()">Сделать сегодня</button></div>`;
+    } else {
+      h += `<div class="card"><div class="big">😴</div><p style="text-align:center"><b>Сегодня отдых.</b><br>
+        Мышцы растут как раз в дни отдыха.<br>Следующая тренировка: ${nxt ? fmtDate(nxt) : '—'}.</p>
+        <button class="wide sec" onclick="startWorkout()">Всё равно потренироваться</button></div>`;
+    }
+  }
+  $('app').innerHTML = h;
+}
+
+// ---------- тренировка
+function startWorkout() {
+  const pr = prog();
+  CUR = {d: ymd(new Date()), i: 0, rest: 0, v: null,
+         list: pr.order.map(k => ({k, s: P.ex[k].s, kg: stepOf(k, P.ex[k].s).w ? P.ex[k].kg : 0, r: []}))};
+  saveCur(); go('workout');
+}
+function suggestReps(e, j) {
+  const L = lastFor(e.k);
+  if (L && L.s === e.s && L.kg === e.kg && L.r[j] != null) return L.r[j];
+  if (j > 0) return e.r[j - 1];
+  const pr = prog(); return Math.round((pr.lo + pr.hi) / 2);
+}
+function renderWorkout() {
+  if (!CUR) return go('today');
+  const pr = prog(), e = CUR.list[CUR.i], st = stepOf(e.k, e.s), L = lastFor(e.k);
+  const last = CUR.i === CUR.list.length - 1, full = e.r.length >= pr.sets;
+  if (CUR.v == null) CUR.v = suggestReps(e, e.r.length);
+  const left = Math.ceil((CUR.rest - Date.now()) / 1000);
+  let h = `<div class="hint">Упражнение ${CUR.i + 1} из ${CUR.list.length} · ${esc(LADDERS[e.k].name)}</div>
+    <h1>${esc(st.n)}</h1><div class="hint">${esc(st.h)}</div>
+    <div class="card"><div>Цель: <b>${pr.sets} подхода × ${pr.lo}–${pr.hi} повторений</b></div>`;
+  if (st.w) h += `<div class="row" style="margin-top:8px"><span>Рюкзак</span><button class="sec" onclick="adjKg(-1)">−</button>
+    <b style="text-align:center">${kgStr(e.kg)} кг</b><button class="sec" onclick="adjKg(1)">+</button></div>`;
+  if (L) h += `<div class="hint" style="margin-top:6px">Прошлый раз (${fmtDate(parseYmd(L.d))}): ${L.s !== e.s ? esc(stepOf(e.k, L.s).n) + ', ' : ''}${stepOf(e.k, L.s).w ? kgStr(L.kg) + ' кг, ' : ''}${L.r.join(' · ')}</div>`;
+  h += '<div class="sets" style="margin-top:8px">';
+  for (let j = 0; j < pr.sets; j++) h += `<span class="${j < e.r.length ? 'done' : ''}">${j < e.r.length ? e.r[j] : '—'}</span>`;
+  h += '</div></div>';
+  if (left > 0) h += `<div class="card"><div class="hint" style="text-align:center">Отдых</div><div class="big" id="restT">${mmss(left)}</div>
+    <button class="wide sec" onclick="skipRest()">Пропустить отдых</button></div>`;
+  if (!full) {
+    h += `<div class="card"><div class="hint" style="text-align:center">Подход ${e.r.length + 1}: сколько повторений сделал?</div>
+      <div class="stepper"><button class="sec" onclick="adjV(-1)">−</button><span class="big" id="v">${CUR.v}</span><button class="sec" onclick="adjV(1)">+</button></div>
+      <button class="wide" onclick="doneSet()">Подход готов</button></div>`;
+  } else {
+    h += `<div class="card ok" style="text-align:center"><b>Все подходы сделаны 👍</b></div>`;
+  }
+  h += `<button class="wide ${full ? '' : 'sec'}" onclick="nextEx()">${last ? 'Закончить тренировку' : full ? 'Следующее упражнение →' : 'Пропустить упражнение →'}</button>`;
+  if (CUR.i > 0) h += `<button class="wide sec" onclick="prevEx()">← Предыдущее упражнение</button>`;
+  if (e.r.length) h += `<button class="wide sec" onclick="undoSet()">Отменить последний подход</button>`;
+  if (!last) h += `<button class="wide sec" onclick="finishWorkout()">Закончить тренировку сейчас</button>`;
+  $('app').innerHTML = h;
+}
+function tick() {
+  if (TAB !== 'workout' || !CUR || !CUR.rest) return;
+  const left = Math.ceil((CUR.rest - Date.now()) / 1000);
+  if (left <= 0) { CUR.rest = 0; saveCur(); haptic('ok'); renderWorkout(); }
+  else if ($('restT')) $('restT').textContent = mmss(left);
+}
+function adjV(d) { CUR.v = Math.max(0, Math.min(200, CUR.v + d)); $('v').textContent = CUR.v; }
+function adjKg(d) { const e = CUR.list[CUR.i]; e.kg = Math.max(0, r1(e.kg + d * prog().inc)); CUR.v = null; saveCur(); renderWorkout(); }
+function doneSet() {
+  const e = CUR.list[CUR.i], pr = prog();
+  e.r.push(CUR.v);
+  CUR.rest = e.r.length < pr.sets ? Date.now() + pr.rest * 1000 : 0;
+  CUR.v = e.r.length < pr.sets ? suggestReps(e, e.r.length) : null;
+  haptic('tap'); saveCur(); renderWorkout();
+}
+function undoSet() { const e = CUR.list[CUR.i]; CUR.v = e.r.pop(); CUR.rest = 0; saveCur(); renderWorkout(); }
+function skipRest() { CUR.rest = 0; saveCur(); renderWorkout(); }
+function nextEx() { if (CUR.i >= CUR.list.length - 1) return finishWorkout(); CUR.i++; CUR.v = null; CUR.rest = 0; saveCur(); renderWorkout(); try { window.scrollTo(0, 0); } catch (e) {} }
+function prevEx() { CUR.i--; CUR.v = null; CUR.rest = 0; saveCur(); renderWorkout(); }
+async function finishWorkout() {
+  if (!CUR || finishWorkout.busy) return;
+  finishWorkout.busy = true;
+  try { await finishWorkoutInner(); } finally { finishWorkout.busy = false; }
+}
+async function finishWorkoutInner() {
+  const done = CUR.list.filter(e => e.r.length);
+  if (!done.length) { CUR = null; await saveCur(); toast('Ничего не записано — тренировка отменена'); return go('today'); }
+  const sess = {d: CUR.d, e: done.map(e => ({k: e.k, s: e.s, kg: e.kg, r: e.r.slice()}))};
+  LASTSUM = sess.e.map(e => ({k: e.k, s: e.s, kg: e.kg, r: e.r, note: applyProgress(e)}));
+  LOG.push(sess); CUR = null;
+  await saveLog(); await saveP(); await saveCur();
+  haptic('ok'); go('summary');
+}
+function renderSummary() {
+  const nxt = nextPlanned(todayD());
+  let h = '<h1>Тренировка сохранена 🎉</h1><div class="card">';
+  (LASTSUM || []).forEach(x => {
+    h += `<div style="margin-bottom:10px"><b>${esc(variantText(x.k, x.s, x.kg))}</b>: ${x.r.join(' · ')}<br><span class="hint">→ ${esc(x.note)}</span></div>`;
+  });
+  h += `</div><p class="hint">Следующая тренировка: ${nxt ? fmtDate(nxt) : '—'}. Не забудь про белок и сон.</p>
+    <button class="wide" onclick="go('today')">Готово</button>`;
+  $('app').innerHTML = h;
+}
+
+// ---------- прогресс
+function weightChart() {
+  const ws = (P.weights || []).slice(-30);
+  if (ws.length < 2) return `<div class="card"><b>Вес тела</b><div class="hint">Записывай вес раз в неделю в настройках — здесь появится график.</div></div>`;
+  const vals = ws.map(w => w.kg), mn = Math.min(...vals) - 0.5, mx = Math.max(...vals) + 0.5, W = 300, H = 90;
+  const pts = ws.map((w, i) => (i * W / (ws.length - 1)).toFixed(1) + ',' + (H - (w.kg - mn) / (mx - mn) * H).toFixed(1)).join(' ');
+  const diff = r1(vals[vals.length - 1] - vals[0]);
+  return `<div class="card"><b>Вес тела</b> <span class="hint">${kgStr(vals[0])} → ${kgStr(vals[vals.length - 1])} кг (${diff >= 0 ? '+' : ''}${kgStr(diff)})</span>
+    <svg viewBox="-4 -4 ${W + 8} ${H + 8}" style="width:100%;height:100px;margin-top:6px"><polyline points="${pts}" fill="none" stroke="var(--link)" stroke-width="2.5" stroke-linejoin="round"/></svg></div>`;
+}
+function adherence() {
+  const t = todayD(); let plan = 0;
+  for (let i = 0; i < 28; i++) { const d = addDays(t, -i); if (planned(d) && !beforeStart(d)) plan++; }
+  const from = ymd(addDays(t, -27));
+  return {done: new Set(LOG.filter(x => x.d >= from).map(x => x.d)).size, plan};
+}
+function rowsFor(k, n) { const rows = []; for (let i = LOG.length - 1; i >= 0 && rows.length < n; i--) { const e = LOG[i].e.find(x => x.k === k); if (e) rows.push([LOG[i].d, e]); } return rows; }
+function renderProgress() {
+  const pr = prog(), a = adherence();
+  let h = `<h1>Прогресс</h1><div class="card">Тренировок всего: <b>${LOG.length}</b><br>За последние 4 недели: <b>${a.done}</b> из ${a.plan} по плану</div>` + weightChart();
+  pr.order.forEach(k => {
+    const x = P.ex[k], rows = rowsFor(k, 6);
+    h += `<div class="card"><b>${esc(LADDERS[k].name)}</b><div class="hint">Следующий раз: ${esc(variantText(k, x.s, x.kg))}</div>`;
+    h += rows.length ? '<table>' + rows.map(([d, e]) => `<tr><td>${fmtDate(parseYmd(d))}</td><td>${esc(variantText(k, e.s, e.kg))}</td><td style="text-align:right;white-space:nowrap">${e.r.join(' · ')}</td></tr>`).join('') + '</table>'
+      : '<div class="hint">Пока нет записей</div>';
+    h += '</div>';
+  });
+  h += `<button class="wide" onclick="showReport()">Отчёт для Claude</button>`;
+  $('app').innerHTML = h;
+}
+function reportText() {
+  const pr = prog(), a = adherence(), L = [];
+  L.push('Ma&Ro · Тренировки — отчёт от ' + ymd(new Date()));
+  L.push(`${P.name}, ${P.sex === 'f' ? 'ж' : 'м'}, ${P.h} см, ${kgStr(P.w)} кг. Программа «${pr.name}» (${pr.sets}×${pr.lo}–${pr.hi}, отдых ${pr.rest} с). Дни: ${P.days.map(i => DOW[i]).join(', ') || 'не выбраны'}.`);
+  if (P.tests) L.push(`Стартовый тест: отжимания ${P.tests.push}, подтягивания ${P.tests.pull}.`);
+  L.push(`Тренировок всего: ${LOG.length}; за 4 недели: ${a.done} из ${a.plan} по плану.`);
+  const ws = (P.weights || []).slice(-12);
+  if (ws.length) L.push('Вес тела: ' + ws.map(w => w.d.slice(5) + ' ' + kgStr(w.kg)).join('; '));
+  L.push('Упражнения (последние 8 раз: дата — вариант, кг — повторы по подходам):');
+  pr.order.forEach(k => {
+    const x = P.ex[k];
+    L.push(`• ${LADDERS[k].name}. Следующий раз: ${variantText(k, x.s, x.kg)}`);
+    rowsFor(k, 8).reverse().forEach(([d, e]) => L.push(`  ${d.slice(5)} — ${variantText(k, e.s, e.kg)} — ${e.r.join('·')}`));
+  });
+  return L.join('\n');
+}
+function showReport() {
+  TAB = 'report';
+  $('app').innerHTML = `<h1>Отчёт для Claude</h1><p class="hint">Скопируй и вставь в чат с Claude — он разберёт прогресс и подскажет, что поменять.</p>
+    <textarea id="rep" readonly>${esc(reportText())}</textarea>
+    <button class="wide" onclick="copyRep()">Скопировать</button><button class="wide sec" onclick="go('progress')">Назад</button>`;
+}
+function copyRep() {
+  const t = $('rep'); t.focus(); t.select(); let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t.value).then(() => toast('Скопировано'), () => toast(ok ? 'Скопировано' : 'Выдели текст и скопируй вручную'));
+  else toast(ok ? 'Скопировано' : 'Выдели текст и скопируй вручную');
+}
+
+// ---------- настройки
+function bodyHint() {
+  const bmi = P.w / Math.pow(P.h / 100, 2);
+  return `ИМТ ${kgStr(bmi)}. Белок для роста мышц: около ${Math.round(P.w * 1.6)} г в день (1,6 г на кг веса).`;
+}
+function renderSettings() {
+  const pr = prog();
+  let hours = ''; for (let i = 6; i <= 22; i++) hours += `<option value="${i}"${P.hour === i ? ' selected' : ''}>${i}:00</option>`;
+  let h = `<h1>Настройки</h1>
+  <div class="card"><b>Профиль</b>
+    <label>Имя</label><input id="sName" value="${esc(P.name)}">
+    <div class="row"><div><label>Рост, см</label><input id="sH" type="number" inputmode="numeric" value="${P.h}"></div>
+    <div><label>Вес, кг</label><input id="sW" type="text" inputmode="decimal" value="${kgStr(P.w)}"></div></div>
+    <label>Пол</label><select id="sSex"><option value="m"${P.sex === 'm' ? ' selected' : ''}>мужской</option><option value="f"${P.sex === 'f' ? ' selected' : ''}>женский</option></select>
+    <label>Программа</label><select id="sProg">${Object.entries(PROGRAMS).map(([k, v]) => `<option value="${k}"${P.prog === k ? ' selected' : ''}>${v.name} (${v.sets}×${v.lo}–${v.hi})</option>`).join('')}</select>
+    <p class="hint">${bodyHint()} Новый вес сохраняется в график — взвешивайся раз в неделю утром.</p>
+    <button class="wide" onclick="saveProfile()">Сохранить профиль</button></div>
+  <div class="card"><b>Дни тренировок</b>
+    <div class="days" style="margin-top:8px">${DOW.map((d, i) => `<button class="${P.days.includes(i) ? 'on' : ''}" onclick="toggleDay(${i})">${d}</button>`).join('')}</div>
+    <p class="hint">${daysHint()}</p></div>
+  <div class="card"><b>Напоминания в боте</b>
+    <div class="row" style="margin-top:8px"><span>В дни тренировок, с</span><select id="sHour" onchange="setHour(this.value)">${hours}</select></div>
+    <button class="wide" onclick="remindOn()">${P.remind ? 'Обновить напоминания' : 'Включить напоминания'}</button>
+    ${P.remind ? '<button class="wide sec" onclick="remindOff()">Выключить</button>' : ''}
+    <p class="hint">Откроется чат с ботом — нажми «Запустить» (Start). Бот подтвердит в течение получаса. Если кнопки нет, отправь боту сообщение <code>/fit ${daysCode()} ${P.hour}</code></p></div>
+  <div class="card"><b>Упражнения</b><p class="hint">Приложение само переходит на более сложный вариант и добавляет вес. Здесь можно поправить вручную.</p>`;
+  pr.order.forEach(k => {
+    const x = P.ex[k], st = stepOf(k, x.s);
+    h += `<div class="ex"><div>${esc(LADDERS[k].name)}</div>
+      <select onchange="setStep('${k}',this.value)">${LADDERS[k].steps.map((s, i) => `<option value="${i}"${i === x.s ? ' selected' : ''}>${esc(s.n)}</option>`).join('')}</select>
+      ${st.w ? `<div class="row" style="margin-top:6px"><span>Рюкзак</span><button class="sec" onclick="setKg('${k}',-1)">−</button><b style="text-align:center">${kgStr(x.kg)} кг</b><button class="sec" onclick="setKg('${k}',1)">+</button></div>` : ''}</div>`;
+  });
+  h += `</div><button class="wide sec" onclick="location.href=HUB">← Все приложения Ma&amp;Ro</button>`;
+  $('app').innerHTML = h;
+}
+async function saveProfile() {
+  const hh = parseFloat($('sH').value), w = r1(parseFloat(String($('sW').value).replace(',', '.')));
+  if (!(hh > 100 && hh < 230) || !(w > 30 && w < 250)) return toast('Проверь рост и вес');
+  P.name = $('sName').value.trim() || P.name; P.h = hh; P.sex = $('sSex').value; P.prog = $('sProg').value;
+  if (w !== P.w || !P.weights.length) {
+    const d = ymd(new Date());
+    P.weights = P.weights.filter(x => x.d !== d).concat({d, kg: w});
+  }
+  P.w = w;
+  await saveP(); toast('Сохранено'); renderSettings();
+}
+function toggleDay(i) {
+  P.days = P.days.includes(i) ? P.days.filter(x => x !== i) : P.days.concat(i).sort();
+  saveP(); renderSettings();
+  if (P.remind) toast('Нажми «Обновить напоминания», чтобы бот узнал новые дни');
+}
+function setHour(v) { P.hour = parseInt(v); saveP(); renderSettings(); if (P.remind) toast('Нажми «Обновить напоминания»'); }
+function setStep(k, v) { const x = P.ex[k]; x.s = parseInt(v); if (stepOf(k, x.s).w && !x.kg) x.kg = prog().inc * 2; saveP(); renderSettings(); }
+function setKg(k, d) { const x = P.ex[k]; x.kg = Math.max(0, r1(x.kg + d * prog().inc)); saveP(); renderSettings(); }
+const daysCode = () => P.days.slice().sort().map(i => i + 1).join('');
+function openLink(u) { if (inTG && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, '_blank'); }
+function remindOn() {
+  if (!P.days.length) return toast('Сначала выбери дни');
+  P.remind = true; saveP();
+  openLink(`https://t.me/${BOT}?start=fit_${daysCode()}_${P.hour}`);
+  renderSettings();
+}
+function remindOff() { P.remind = false; saveP(); openLink(`https://t.me/${BOT}?start=fit_off`); renderSettings(); }
+
+// ---------- запуск
+(async function () {
+  await load();
+  if (ver('6.1')) { tg.BackButton.show(); tg.BackButton.onClick(back); }
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.t));
+  if (!P) { ONB = {days: [0, 2, 4]}; renderOnboard(); }
+  else go(CUR && CUR.d === ymd(new Date()) ? 'workout' : 'today');
+  setInterval(tick, 500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+})();
+</script>
+</body>
+</html>
